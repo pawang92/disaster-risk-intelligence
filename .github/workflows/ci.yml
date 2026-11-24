@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+
+jobs:
+  test-backend:
+    name: Test Backend
+    runs-on: ubuntu-latest
+
+    env:
+      BUILDING_EXPOSURE_BACKEND: disabled
+      ENVIRONMENT: test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+        working-directory: backend
+
+      - name: Run tests
+        run: pytest backend/app/test/ -v --tb=short
+        working-directory: backend
+
+  test-rag:
+    name: Test RAG Service
+    runs-on: ubuntu-latest
+
+    env:
+      ANSWER_PROVIDER: ollama
+      EMBEDDING_PROVIDER: local
+      AUTH_REQUIRED: "false"
+      DATABASE_URL: sqlite:///test.db
+      AUTO_CREATE_SCHEMA: "true"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+        working-directory: backend/rag
+
+      - name: Run tests
+        run: pytest backend/rag/app/test/ -v --tb=short
+        working-directory: backend/rag

@@ -85,9 +85,9 @@ python scripts\gee_download.py --project $env:EARTHENGINE_PROJECT
 
 The downloader stores GeoTIFFs and a provenance manifest under `data/gee_downloads/` by default. Pass an authoritative Polygon boundary with `--aoi` for production analysis; the built-in Mumbai vicinity is approximate.
 
-## Production RAG plan
+## Production RAG
 
-The RAG service currently has a PDF ingestion CLI, multilingual E5 embeddings, persistent local Chroma, metadata filters, retrieval diagnostics, citations, and selectable Ollama/Grok/Gemini/Bedrock answer providers. That is a useful local foundation, not a complete production service. See [docs/production-rag.md](docs/production-rag.md) for the staged deployment design, security, ingestion, retrieval evaluation, reliability, and operations work still needed.
+The separate RAG service now includes a LangChain/LangGraph grounded-answer workflow, hybrid retrieval, verified page citations and abstention, conversation/document metadata persistence, PDF upload and ingestion jobs, API-key roles, optional Redis caching/rate limits, metrics, and a reviewed evaluation harness. See [the audit and phase status](docs/rag-audit-and-roadmap.md), [local setup](backend/rag/SETUP.md), and [production deployment plan](docs/production-rag.md) for configuration and the remaining security/operations work.
 
 ## Terminal 1
 

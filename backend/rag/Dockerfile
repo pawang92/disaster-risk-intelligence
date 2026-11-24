@@ -5,6 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils t
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini ./alembic.ini
 RUN useradd --system --uid 10002 --create-home raguser \
     && mkdir -p /data/chroma /data/hf_cache \
     && chown -R raguser:raguser /service /data

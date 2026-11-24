@@ -9,9 +9,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import httpx
@@ -58,7 +58,11 @@ def system_status() -> dict[str, Any]:
     try:
         response = httpx.get(f"{guidance_url}/health", timeout=httpx.Timeout(3.0, connect=1.0))
         response.raise_for_status()
-        guidance = {"status": "healthy", "details": response.json()}
+        details = response.json()
+        guidance = {
+            "status": "healthy" if details.get("ready", details.get("status") == "ok") else "degraded",
+            "details": details,
+        }
     except Exception:
         guidance = {"status": "unavailable", "details": None}
 
@@ -482,7 +486,9 @@ def guidance(payload: GuidanceRequest) -> dict[str, Any]:
     else:
         raise HTTPException(status_code=503, detail="GUIDANCE_PROVIDER must be local or enterprise")
     try:
-        response = httpx.post(f"{service_url}{endpoint}", json=request, timeout=httpx.Timeout(90.0, connect=3.0))
+        rag_token = get_settings().rag_api_token
+        headers = {"Authorization": f"Bearer {rag_token}"} if rag_token else None
+        response = httpx.post(f"{service_url}{endpoint}", json=request, headers=headers, timeout=httpx.Timeout(90.0, connect=3.0))
         response.raise_for_status()
         result = response.json()
         if provider == "enterprise":
@@ -500,6 +506,110 @@ def guidance(payload: GuidanceRequest) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Guidance service returned an error. Check its API logs and configuration.") from exc
     except httpx.RequestError as exc:
         raise HTTPException(status_code=503, detail="Guidance service did not respond in time.") from exc
+
+
+@app.post("/api/v1/rag/documents", status_code=202)
+async def upload_rag_document(
+    file: UploadFile = File(...),
+    district: str = Form(default=""),
+    disaster_type: str = Form(default=""),
+    ocr: bool = Form(default=False),
+) -> dict[str, Any]:
+    """Local/admin document proxy; production must place this behind OIDC admin auth."""
+    settings = get_settings()
+    if not settings.enable_rag_document_admin_api:
+        raise HTTPException(status_code=404, detail="Not found")
+    content = await file.read(settings.rag_document_upload_max_bytes + 1)
+    if len(content) > settings.rag_document_upload_max_bytes:
+        raise HTTPException(status_code=413, detail="Document exceeds the configured upload limit")
+    base_url = os.getenv("RAG_API_URL", "http://127.0.0.1:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {settings.rag_api_token}"} if settings.rag_api_token else {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=3.0)) as client:
+            response = await client.post(
+                f"{base_url}/v1/documents",
+                headers=headers,
+                files={"file": (file.filename or "document.pdf", content, file.content_type or "application/pdf")},
+                data={"district": district, "disaster_type": disaster_type, "ocr": str(ocr).lower()},
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="RAG document service rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="RAG document service is unavailable") from exc
+
+
+@app.get("/api/v1/rag/documents")
+async def list_rag_documents() -> dict[str, Any]:
+    settings = get_settings()
+    if not settings.enable_rag_document_admin_api:
+        raise HTTPException(status_code=404, detail="Not found")
+    base_url = os.getenv("RAG_API_URL", "http://127.0.0.1:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {settings.rag_api_token}"} if settings.rag_api_token else {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
+            response = await client.get(f"{base_url}/v1/documents", headers=headers)
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="RAG document service rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="RAG document service is unavailable") from exc
+
+
+@app.get("/api/v1/rag/documents/jobs/{job_id}")
+async def get_rag_document_job(job_id: str) -> dict[str, Any]:
+    settings = get_settings()
+    if not settings.enable_rag_document_admin_api:
+        raise HTTPException(status_code=404, detail="Not found")
+    base_url = os.getenv("RAG_API_URL", "http://127.0.0.1:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {settings.rag_api_token}"} if settings.rag_api_token else {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
+            response = await client.get(f"{base_url}/v1/documents/jobs/{job_id}", headers=headers)
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="RAG ingestion job was not found") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="RAG document service is unavailable") from exc
+
+
+@app.post("/api/v1/rag/documents/{document_id}/reprocess", status_code=202)
+async def reprocess_rag_document(document_id: str, ocr: bool = False) -> dict[str, Any]:
+    settings = get_settings()
+    if not settings.enable_rag_document_admin_api:
+        raise HTTPException(status_code=404, detail="Not found")
+    base_url = os.getenv("RAG_API_URL", "http://127.0.0.1:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {settings.rag_api_token}"} if settings.rag_api_token else {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=3.0)) as client:
+            response = await client.post(f"{base_url}/v1/documents/{document_id}/reprocess", params={"ocr": str(ocr).lower()}, headers=headers)
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="RAG document service rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="RAG document service is unavailable") from exc
+
+
+@app.delete("/api/v1/rag/documents/{document_id}", status_code=204)
+async def delete_rag_document(document_id: str) -> Response:
+    settings = get_settings()
+    if not settings.enable_rag_document_admin_api:
+        raise HTTPException(status_code=404, detail="Not found")
+    base_url = os.getenv("RAG_API_URL", "http://127.0.0.1:8080").rstrip("/")
+    headers = {"Authorization": f"Bearer {settings.rag_api_token}"} if settings.rag_api_token else {}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=3.0)) as client:
+            response = await client.delete(f"{base_url}/v1/documents/{document_id}", headers=headers)
+            response.raise_for_status()
+            return Response(status_code=204)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=exc.response.status_code, detail="RAG document service rejected the request") from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="RAG document service is unavailable") from exc
 
 
 if WEB_ROOT.exists():

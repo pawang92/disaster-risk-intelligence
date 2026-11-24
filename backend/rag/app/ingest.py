@@ -153,9 +153,12 @@ def index_pdf(
     metadata: dict[str, str],
     ocr: bool = False,
     dry_run: bool = False,
+    document_id_override: str | None = None,
 ) -> int:
     rag = DisasterRag(get_settings())
-    document_id = hashlib.sha256(pdf_bytes).hexdigest()
+    document_id = document_id_override or hashlib.sha256(pdf_bytes).hexdigest()
+    if len(PdfReader(io.BytesIO(pdf_bytes)).pages) > get_settings().max_pdf_pages:
+        raise ValueError("PDF exceeds the configured page limit.")
     records: list[dict[str, Any]] = []
 
     district = " ".join(metadata.get("district", "").strip().lower().split())
@@ -178,6 +181,7 @@ def index_pdf(
                     "language": language_of(text),
                     "district": district,
                     "disaster_type": disaster_type,
+                    "owner": metadata.get("owner", "local"),
                 }
             )
 

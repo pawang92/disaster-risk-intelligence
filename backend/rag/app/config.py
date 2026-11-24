@@ -1,6 +1,8 @@
 from functools import lru_cache
 from os import getenv
+from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,7 +10,7 @@ class Settings(BaseSettings):
     """Runtime configuration for the local-first disaster-risk RAG service."""
 
     model_config = SettingsConfigDict(
-        env_file=getenv("ENV_FILE", ".env.local"),
+        env_file=getenv("ENV_FILE", str(Path(__file__).resolve().parents[1] / ".env.local")),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -16,6 +18,9 @@ class Settings(BaseSettings):
 
     # Primary provider: grok | gemini | ollama
     answer_provider: str = "grok"
+    aws_region: str = "ap-south-1"
+    bedrock_chat_model_id: str = "anthropic.claude-3-haiku-20240307-v1:0"
+    bedrock_embedding_model_id: str = "amazon.titan-embed-text-v2:0"
 
     # Grok 
     grok_api_key: str = ""
@@ -54,8 +59,35 @@ class Settings(BaseSettings):
     retrieval_fallback_k: int = 3
     min_retrieval_score: float = 0.20
     max_context_characters: int = 12000
+    max_generation_tokens: int = 900
+    lexical_pool_size: int = 5000
+    vector_rank_weight: float = 0.65
+    lexical_rank_weight: float = 0.35
+    reranker_enabled: bool = False
+    reranker_model: str = ""
+    reranker_candidate_k: int = 18
+    auth_required: bool = False
+    api_keys: str = Field(default="", validation_alias="RAG_API_KEYS")
+    max_upload_bytes: int = 20 * 1024 * 1024
+    max_pdf_pages: int = 1000
+    upload_directory: str = "./.uploads"
+    index_version: str = "v1"
+    embedding_namespace: str = "legacy"
+    database_url: str = f"sqlite:///{(Path(__file__).resolve().parents[1] / '.rag-state.db').as_posix()}"
+    auto_create_schema: bool = True
+    conversation_retention_days: int = 365
+    redis_url: str = "redis://127.0.0.1:6379/2"
+    cache_enabled: bool = False
+    response_cache_ttl_seconds: int = 120
+    ingestion_queue_required: bool = False
+    metrics_enabled: bool = True
+    rate_limit_enabled: bool = False
+    rate_limit_requests_per_minute: int = 60
 
     # Application / ingestion
+
+    json_logs: bool = True
+    log_level: str = "INFO"
 
     debug: bool = False
     source_bucket: str = ""

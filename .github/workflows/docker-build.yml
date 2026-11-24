@@ -1,0 +1,30 @@
+name: Docker Build Check
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  build-rag:
+    name: Build RAG Docker Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build RAG service image
+        run: docker build --no-cache -f backend/rag/Dockerfile backend/rag
+
+  build-api:
+    name: Build API Docker Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build API service image
+        run: docker build --no-cache -f backend/Dockerfile .

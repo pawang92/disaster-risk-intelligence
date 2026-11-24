@@ -4,7 +4,7 @@
 
 Keep the RAG source in `backend/rag/` and the geospatial API in `backend/app/`. They are two Python applications that both import a top-level package named `app`; importing them in one interpreter can resolve the wrong `app.main` module. They also need different dependency sets and scale differently: retrieval/LLM traffic needs model memory and provider limits, while GIS work needs raster/geometry and PostGIS capacity. A monorepo with separate containers is a good arrangement. The geospatial API should call the RAG HTTP API through an internal service name, as it does in Compose.
 
-The application currently provides a local PDF ingestion CLI, OCR options, chunk metadata, multilingual E5 embeddings, local persistent Chroma, metadata filtering, retrieval diagnostics, citation snippets, and several answer providers. It is a development foundation. Local Chroma is a single-node store and the API has no user authentication, per-document authorization, ingestion job service, or measured retrieval/answer quality gate.
+The codebase now implements the staged local RAG foundation described in [the audit and phase status](rag-audit-and-roadmap.md): LangChain/LangGraph retrieval and grounded generation, a bounded hybrid retriever, strict citation checks, abstention, owner-scoped metadata, PostgreSQL-compatible conversation/document/job records, an upload API with an optional Redis/RQ worker, API-key roles, metrics, and a reviewed evaluation harness. It still requires environment-specific deployment controls before public use. In particular, Chroma remains a single-node store, API keys are not a substitute for OIDC, upload parsing has no malware scanner/sandbox, and backup/restore and external tracing need deployment work.
 
 ## Production stages
 

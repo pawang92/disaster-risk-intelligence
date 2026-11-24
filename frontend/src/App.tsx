@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { api, formatNumber, type AnalysisResult, type DatasetFile, type GuidanceResult, type Overview, type RasterPreview, type RiskAssessmentResponse, type SystemStatus } from './api';
 import type { Basemap, DrawMode } from './components/MapCanvas';
+import { DocumentManager } from './components/DocumentManager';
 
 const MapCanvas = lazy(() => import('./components/MapCanvas').then((module) => ({ default: module.MapCanvas })));
 
@@ -225,7 +226,7 @@ function App() {
           <a className="nav-item" href="#history"><span className="nav-glyph"><Activity size={16} /></span><span>Historical analysis</span></a>
           <a className="nav-item" href="#operations"><span className="nav-glyph"><Sparkles size={16} /></span><span>AI disaster copilot</span></a>
           <a className="nav-item" href="#reports"><span className="nav-glyph"><FileText size={16} /></span><span>Reports</span></a>
-          <a className="nav-item" href="#catalog"><span className="nav-glyph"><Database size={16} /></span><span>Data management</span></a>
+          <a className="nav-item" href="#rag-documents"><span className="nav-glyph"><Database size={16} /></span><span>Data management</span></a>
           <a className="nav-item" href="#system"><span className="nav-glyph"><Bot size={16} /></span><span>System monitoring</span></a>
         </nav>
         <div className="sidebar-bottom">
@@ -331,6 +332,7 @@ function App() {
           <article className="panel catalog-panel"><div className="panel-heading"><div><div className="panel-overline">LOCAL DATA INVENTORY</div><h2>Data catalog <span className="heading-count">{formatNumber(files.length)} files</span></h2></div><button className="text-action" onClick={() => setCatalogExpanded((value) => !value)}>{catalogExpanded ? 'Show less' : 'View all'}<ArrowRight size={14} /></button></div><div className="catalog-table-wrap"><table className="catalog-table"><thead><tr><th>DATASET</th><th>FORMAT</th><th>COLLECTION</th><th>SIZE</th><th>STATUS</th></tr></thead><tbody>{visibleFiles.map((file: DatasetFile) => <tr key={file.path}><td><span className="file-icon"><FileText size={14} /></span><span className="filename" title={file.path}>{file.name}</span></td><td><span className="format-pill">{file.format}</span></td><td>{file.category.replaceAll('_', ' ')}</td><td>{file.size_bytes > 1048576 ? `${(file.size_bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size_bytes / 1024))} KB`}</td><td><span className="file-ready"><i />Available</span></td></tr>)}{!visibleFiles.length && <tr><td colSpan={5} className="empty-table">{loading ? 'Discovering local datasets…' : 'No supported files found.'}</td></tr>}</tbody></table></div></article>
           <article className="panel pipeline-panel"><div className="panel-heading"><div><div className="panel-overline">DATA PIPELINE</div><h2>Source readiness</h2></div><span className="pipeline-icon"><Activity size={17} /></span></div><div className="pipeline-total"><strong>{formatNumber(files.length)}</strong><div><b>files discovered</b><span>from the configured local data root</span></div></div><div className="pipeline-groups">{overview?.dataset_groups.filter((group) => group.files > 0).map((group) => <div className="pipeline-group" key={group.name}><span>{group.name}</span><b>{group.files}</b></div>)}</div><div className="pipeline-footer"><span><span className="metric-dot" />Catalog synchronized</span><span>Local storage</span></div></article>
         </section>
+        <section className="lower-grid" id="rag-documents"><DocumentManager /></section>
         <footer className="page-footer"><span>ATLAS <b>·</b> DISASTER RISK INTELLIGENCE</span><span>Local-first decision support · Mumbai Suburban</span><a href="/docs" target="_blank" rel="noreferrer">API REFERENCE <ArrowRight size={11} /></a></footer>
       </main>
     </div>

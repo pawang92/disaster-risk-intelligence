@@ -1,5 +1,6 @@
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Citation(BaseModel):
@@ -8,35 +9,70 @@ class Citation(BaseModel):
     page: int = Field(ge=1)
     excerpt: str
     score: float | None = None
+    chunk_id: str | None = None
 
 
 class AskRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     question: str = Field(min_length=3, max_length=4000)
     language: Literal["auto", "en", "mr"] = "auto"
-    district: str | None = None
-    disaster_type: str | None = None
+    district: str | None = Field(default=None, max_length=100)
+    disaster_type: str | None = Field(default=None, max_length=80)
+    conversation_id: str | None = Field(default=None, max_length=100)
 
 
 class AskResponse(BaseModel):
     answer: str
     language: str
     citations: list[Citation]
+    abstained: bool = False
+    conversation_id: str | None = None
+    request_id: str | None = None
+    index_version: str | None = None
+    embedding_model: str | None = None
+    answer_provider: str | None = None
+    answer_model: str | None = None
+    retrieval_count: int = 0
+    retrieval_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class HealthResponse(BaseModel):
     status: str
+    ready: bool = True
     store: str
-    collection: str
-    collection_count: int
+    collection: str | None = None
+    collection_count: int | None = None
     embedding_provider: str
     answer_provider: str
+    checks: dict[str, str] = Field(default_factory=dict)
 
 
 class RetrievalTestRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     question: str = Field(min_length=3, max_length=4000)
-    district: str | None = None
-    disaster_type: str | None = None
+    district: str | None = Field(default=None, max_length=100)
+    disaster_type: str | None = Field(default=None, max_length=80)
 
 
 class RetrievalTestResponse(BaseModel):
     diagnostics: dict[str, Any]
+
+
+class DocumentAccepted(BaseModel):
+    document_id: str
+    job_id: str
+    status: str
+
+
+class DocumentListResponse(BaseModel):
+    documents: list[dict[str, Any]]
+
+
+class IngestionJobResponse(BaseModel):
+    job_id: str
+    document_id: str
+    status: str
+    attempts: int
+    error: str | None = None

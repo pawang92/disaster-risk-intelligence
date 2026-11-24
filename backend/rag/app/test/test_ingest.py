@@ -1,4 +1,4 @@
-from app.ingest import chunk_text, language_of
+from backend.rag.app.ingest import chunk_text, language_of
 
 
 def test_marathi_is_detected() -> None:

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.rag.app.disaster_rag import DisasterRag
-from app.ingest import chunk_text, language_of, normalize_text
+from backend.rag.app.ingest import chunk_text, language_of, normalize_text
 
 
 class FakeCollection:
@@ -17,6 +17,7 @@ class FakeCollection:
     def query(self, **kwargs):
         self.calls.append(kwargs)
         return {
+            "ids": [["chunk-1"]],
             "documents": [["Flood warning for Pune district."]],
             "metadatas": [[
                 {
@@ -40,6 +41,11 @@ def make_settings(**overrides):
         "retrieval_fallback_k": 3,
         "min_retrieval_score": 0.20,
         "max_context_characters": 12000,
+        "lexical_pool_size": 5000,
+        "vector_rank_weight": 0.65,
+        "lexical_rank_weight": 0.35,
+        "reranker_enabled": False,
+        "reranker_candidate_k": 18,
         "answer_provider": "ollama",
         "grok_api_key": "",
         "grok_base_url": "https://api.x.ai/v1",
@@ -126,3 +132,51 @@ def test_retrieval_diagnostics(monkeypatch):
     assert diagnostics["collection_count"] == 2
     assert diagnostics["strict_result_count"] == 1
     assert diagnostics["broad_result_count"] == 1
+
+
+def test_citation_validation_rejects_unretrieved_source():
+    service = DisasterRag(make_settings())
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    assert service.validate_citations("Evacuate [guide.pdf p.2]", [chunk])
+    assert not service.validate_citations("Evacuate [other.pdf p.2]", [chunk])
+    assert not service.validate_citations("Uncited claim", [chunk])
+
+
+def test_hybrid_rank_fuses_vector_and_lexical_order():
+    from backend.rag.app.retrieval.hybrid_search import reciprocal_rank_fusion
+
+    scores = reciprocal_rank_fusion(["a", "b"], ["b", "a"], weights=(0.65, 0.35))
+    assert scores["a"] > scores["b"]
+
+
+def test_langgraph_workflow_validates_citations():
+    from backend.rag.app.agents.rag_graph import build_rag_graph
+
+    class Service:
+        def retrieve(self, question, filters=None):
+            return [DisasterRag(make_settings())._to_chunks(FakeCollection().query())[0]]
+
+        def answer(self, question, language, chunks):
+            return "The guide contains a warning [guide.pdf p.2]."
+
+        validate_citations = staticmethod(DisasterRag.validate_citations)
+
+    result = build_rag_graph(Service()).invoke({
+        "question": "What does the guide say?",
+        "language": "en",
+        "filters": {},
+    })
+    assert result["abstained"] is False
+    assert result["chunks"][0].source_key == "guide.pdf"
+
+    class HallucinatedSource(Service):
+        def answer(self, question, language, chunks):
+            return "Follow this instruction [invented.pdf p.9]."
+
+    rejected = build_rag_graph(HallucinatedSource()).invoke({
+        "question": "What does the guide say?",
+        "language": "en",
+        "filters": {},
+    })
+    assert rejected["abstained"] is True
+    assert rejected["chunks"] == []

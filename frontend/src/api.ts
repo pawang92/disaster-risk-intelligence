@@ -101,15 +101,37 @@ export interface SystemStatus {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...init?.headers },
+    headers,
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.detail || `Request failed (${response.status})`);
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+export interface RagDocument {
+  document_id: string;
+  filename: string;
+  status: 'queued' | 'processing' | 'ready' | 'failed' | string;
+  metadata: { district?: string; disaster_type?: string };
+  error?: string | null;
+  created_at: string;
+}
+
+export interface RagIngestionJob {
+  job_id: string;
+  document_id: string;
+  status: string;
+  attempts: number;
+  error?: string | null;
 }
 
 export function formatNumber(value: number | null | undefined) {

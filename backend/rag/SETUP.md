@@ -1,69 +1,110 @@
-# Local document RAG setup
+# Disaster guidance RAG
 
-The RAG service is a separate FastAPI application in `backend/rag/`. Keep its environment and index separate from the risk API. The local profile uses multilingual E5 embeddings, Chroma persistence, and Ollama for answer generation. AWS credentials are optional unless you select Bedrock.
+The RAG API is a separate service from the geospatial backend. Local development uses Chroma, multilingual E5 embeddings, and Ollama. PostgreSQL, Redis, and an RQ worker are available for the Compose/deployment profile.
 
-## 1. Install the local services
+## Local install
 
-Install Python 3.11+, then in PowerShell:
+From PowerShell:
 
 ```powershell
 Set-Location D:\python_projects\disaster-risk-intelligence\backend\rag
-py -m venv .venv
+py -3.11 -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 Copy-Item .env.example .env.local
 ```
 
-The default setting allows the E5 model to download into the Hugging Face cache on first use. You can warm it before starting the API to avoid a slow first request:
-
-```powershell
-python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('intfloat/multilingual-e5-base')"
-```
-
-Install [Ollama](https://ollama.com/download) and fetch the configured chat model:
+Install Ollama and download the answer model:
 
 ```powershell
 ollama pull gemma3:4b
 ```
 
-The default `.env.example` uses `EMBEDDING_PROVIDER=local`, `ANSWER_PROVIDER=ollama`, and a Chroma directory at `./.chroma`. Set `LOCAL_EMBEDDING_FILES_ONLY=true` only after the model is present in the runtime's Hugging Face cache. Edit `.env.local` to change providers. Keep API keys out of Git and logs. If using Bedrock, configure AWS credentials through the normal AWS credential chain; do not paste access keys into this file.
-
-## 2. Ingest guidance PDFs
-
-Still inside `backend/rag/` with the virtual environment activated:
+The embedding model can be downloaded/warmed before the first request:
 
 ```powershell
-python -m app.ingest "C:\path\to\flood-guidance.pdf" --district mumbai --disaster-type flood --dry-run
+python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('intfloat/multilingual-e5-base')"
 ```
 
-Review the extraction/chunk count. For scanned PDFs, run with `--ocr` after installing the local OCR tools. Then remove `--dry-run` to index the document:
+Keep `.env.local`, `.chroma`, `.uploads`, model caches, and secrets out of Git. `LOCAL_EMBEDDING_FILES_ONLY=true` is appropriate after the model is cached. The RAG configuration loader resolves `.env.local` relative to `backend/rag`, regardless of the launch directory.
+
+## Ingest source documents
+
+Text PDFs can be checked before indexing:
 
 ```powershell
-python -m app.ingest "C:\path\to\flood-guidance.pdf" --district mumbai --disaster-type flood
+python -m app.ingest "D:\path\to\flood-guidance.pdf" --district "Mumbai Suburban" --disaster-type flood --dry-run
 ```
 
-The CLI writes to the configured Chroma path. Keep the index directory persistent and backed up. Re-ingest into a new collection and verify it before switching if you change embedding models; vectors from different embedding models must not be mixed.
+Review the extracted chunk count, then omit `--dry-run` to index. For scanned PDFs, add `--ocr` after installing Tesseract with English and Marathi language data plus Poppler. The dashboard upload form can also request OCR; OCR runs in the ingestion task and may take longer.
 
-## 3. Start the RAG API
+The local Mumbai Suburban disaster management plan used by the baseline evaluation is in the repository's `data/` folder. Re-ingest it with the same metadata before evaluating. Filters are strict; a district filter will never silently return evidence from another district.
 
-From `backend/rag/`:
+## Run the services
+
+Keep the three services in separate terminals:
 
 ```powershell
+# Terminal 1: from backend/rag
 .venv\Scripts\Activate.ps1
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8080
 ```
 
-Open [http://127.0.0.1:8080/docs](http://127.0.0.1:8080/docs). Use `POST /v1/ask` for an English or Marathi question. `GET /health` reports the configured provider and Chroma collection. Retrieval diagnostics are disabled unless `DEBUG=true`; do not enable that setting on a public service.
+```powershell
+# Terminal 2: from repository root, use the risk API environment
+Set-Location D:\python_projects\disaster-risk-intelligence
+& D:\python_projects\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+```
 
-The risk API forwards guidance questions to `http://127.0.0.1:8080` by default. Set `RAG_API_URL` in the risk API process to change it. In Docker Compose the API uses the internal address `http://rag:8000`, while your host reaches RAG at port 8080.
+```powershell
+# Terminal 3: from frontend
+Set-Location D:\python_projects\disaster-risk-intelligence\frontend
+npm run dev
+```
+
+Check `http://127.0.0.1:8080/live`, `/health`, and `/ready`; use `/docs` for the HTTP contract. The backend forwards guidance to `RAG_API_URL` and can pass `RAG_API_TOKEN` when `AUTH_REQUIRED=true`.
+
+To enable the dashboard's document management panel locally, set `ENABLE_RAG_DOCUMENT_ADMIN_API=true` in the risk API environment, restart that API, and leave RAG authentication disabled only on localhost. The proxy is disabled by default. In a deployed environment, expose upload and delete operations only behind an authenticated administrator gateway. Never put a RAG admin token in frontend code.
+
+## Durable deployment profile
+
+For Compose, configure the root `.env` with strong, separate secrets. Example relationship (use your own generated secret):
+
+```dotenv
+RAG_AUTH_REQUIRED=true
+RAG_API_KEYS=admin:disaster-api=replace-with-a-long-random-secret
+RAG_API_TOKEN=replace-with-a-long-random-secret
+```
+
+The `RAG_API_TOKEN` value must match the `disaster-api` key secret. Add additional `reader:subject=secret` entries for trusted clients. Keep secrets in a secret manager for deployment. The Compose RAG service uses PostgreSQL metadata, Redis, persistent Chroma/model/upload volumes, and an RQ worker. It runs the Alembic migration before starting the single local API instance. For replicated production deployments, run migrations as a separate one-shot release step and set `AUTO_CREATE_SCHEMA=false`.
+
+Set `RAG_INGESTION_QUEUE_REQUIRED=true` to require the Redis/RQ worker instead of in-process background ingestion. Enable response caching and rate limiting with `RAG_CACHE_ENABLED=true` and `RAG_RATE_LIMIT_ENABLED=true` only when the private Redis service is healthy. The cache stores generated answers and citation excerpts for the configured TTL; protect Redis as sensitive data.
+
+Apply PostgreSQL schema changes manually in a deployment release:
+
+```powershell
+Set-Location D:\python_projects\disaster-risk-intelligence\backend\rag
+$env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST:5432/DB"
+alembic -c alembic.ini upgrade head
+```
+
+## Evaluation and operations
+
+Run checks from the repository root:
+
+```powershell
+& D:\python_projects\.venv\Scripts\python.exe -m pytest backend\rag\app\test -q
+& D:\python_projects\.venv\Scripts\python.exe backend\rag\evaluation\evaluate.py --url http://127.0.0.1:8080
+```
+
+The evaluation script reports citation Recall@K, MRR, and abstention accuracy over reviewed cases. Re-ingest the local source documents before evaluating. Extend `evaluation/baseline.jsonl` with reviewed answerable and unanswerable English/Marathi questions before using it as a release gate. `/metrics` contains operational counters only; it does not record questions or retrieved document text.
 
 ## Provider choices
 
-Supported answer providers are `ollama`, `grok`, `gemini`, and `bedrock`. Embeddings support `local` and `bedrock`. `ANSWER_PROVIDER=auto` is not supported. Set a specific provider and configure its credentials or local service. Provider fallback order is configured in `DisasterRag.answer`; review outbound data policies before enabling external providers because retrieved document excerpts are sent with the question.
+Supported answer providers are `ollama`, `grok`, `gemini`, and `bedrock`; embeddings support `local` and `bedrock`. The configured provider is used directly. It does not silently route private evidence to a different provider if the selected one fails. Configure credentials and approved outbound access before choosing a cloud provider.
 
 ## Production boundary
 
-This setup is for local development. Chroma is a single-node persistent store, ingestion is a CLI, and the API does not yet enforce user/document authorization or rate limits. Follow [the production RAG plan](../../docs/production-rag.md) before exposing the service to users.
-
-\n
+The repository now has a durable service foundation, not a turnkey public emergency-response system. Before public or operational deployment, complete OIDC/JWT at a trusted gateway, malware scanning and parser sandboxing, backup/restore exercises for PostgreSQL and vector data, managed secrets and key rotation, security/load testing, OpenTelemetry export, and human approval for high-impact guidance. See [the audit and phase status](../../docs/rag-audit-and-roadmap.md) and [the production plan](../../docs/production-rag.md).

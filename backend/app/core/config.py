@@ -43,10 +43,31 @@ class Settings(BaseSettings):
     flood_historical_risk: float = 0.0
     flood_affected_area_sq_km: float | None = None
 
+    # Dataset paths — override via environment variables for other cities
+    dem_path: str = "data/dem/mumbai/srtm/srtm_mumbai.tif"
+    rainfall_total_path: str = "data/rainfall/mumbai_imerg_total_rainfall_jul_aug_2024.tif"
+    rainfall_max_daily_path: str = "data/rainfall/mumbai_imerg_max_daily_rainfall_jul_aug_2024.tif"
+    flood_extent_path: str = "data/flood_extent/mumbai_s1_flood_extent.tif"
+    river_network_path: str = "data/rivers/mumbai_hydrosheds_river_network.geojson"
+    historical_flood_dir: str = "data/historical_flood"
+    population_path: str = "data/population/ind_pop_2024_UC_100m_R2024A_v1.tif"
+    building_footprints_path: str = "data/buildings/mumbai_building_footprints.geojson"
+    building_table: str = "mumbai_building_footprints"
+    flood_table: str = "mumbai_s1_flood_extent"
+    railway_table: str = "mumbai_suburban_railway"
+    poi_table: str = "mumbai_suburban_poi"
+    district_name: str = "Mumbai Suburban"
+
+    json_logs: bool = True
+    log_level: str = "INFO"
+
     llm_provider: str = "grok"
     llm_fallbacks: str = "gemini,ollama"
 
     rag_base_url: str = "http://127.0.0.1:8001"
+    rag_api_token: str = ""
+    enable_rag_document_admin_api: bool = False
+    rag_document_upload_max_bytes: int = 20 * 1024 * 1024
 
     @property
     def origins(self) -> list[str]:

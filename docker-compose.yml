@@ -5,6 +5,18 @@ services:
     container_name: disaster-rag
     environment:
       ENV_FILE: /service/.env.docker
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-disaster}:${POSTGRES_PASSWORD:-disaster}@postgres:5432/${POSTGRES_DB:-disaster_risk}
+      AUTO_CREATE_SCHEMA: "false"
+      AUTH_REQUIRED: ${RAG_AUTH_REQUIRED:-true}
+      RAG_API_KEYS: ${RAG_API_KEYS:-}
+      REDIS_URL: redis://redis:6379/2
+      CACHE_ENABLED: ${RAG_CACHE_ENABLED:-false}
+      RATE_LIMIT_ENABLED: ${RAG_RATE_LIMIT_ENABLED:-false}
+      INGESTION_QUEUE_REQUIRED: ${RAG_INGESTION_QUEUE_REQUIRED:-false}
+      UPLOAD_DIRECTORY: /data/uploads
+      MAX_UPLOAD_BYTES: ${RAG_MAX_UPLOAD_BYTES:-20971520}
+      INDEX_VERSION: ${RAG_INDEX_VERSION:-v1}
+      EMBEDDING_NAMESPACE: ${RAG_EMBEDDING_NAMESPACE:-legacy}
       ANSWER_PROVIDER: ${ANSWER_PROVIDER:-ollama}
       GROK_API_KEY: ${GROK_API_KEY:-}
       GROK_BASE_URL: ${GROK_BASE_URL:-https://api.x.ai/v1}
@@ -23,19 +35,33 @@ services:
     volumes:
       - rag_chroma:/data/chroma
       - hf_cache:/data/hf_cache
+      - rag_uploads:/data/uploads
     ports:
       - "8080:8000"
     depends_on:
       ollama:
         condition: service_healthy
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["sh", "-c", "alembic -c alembic.ini upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=5)"]
       interval: 20s
       timeout: 5s
       retries: 5
       start_period: 60s
+
+  rag-worker:
+    extends:
+      service: rag
+    container_name: disaster-rag-worker
+    ports: []
+    command: ["rq", "worker", "--url", "redis://redis:6379/2", "rag-ingestion"]
+    healthcheck:
+      disable: true
 
   api:
     build:
@@ -47,6 +73,8 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000,http://localhost:5173,http://127.0.0.1:5173}
       POSTGIS_URL: ${POSTGIS_URL:-postgresql://disaster:disaster@postgres:5432/disaster_risk}
       RAG_API_URL: http://rag:8000
+      RAG_API_TOKEN: ${RAG_API_TOKEN:-}
+      ENABLE_RAG_DOCUMENT_ADMIN_API: ${ENABLE_RAG_DOCUMENT_ADMIN_API:-false}
       GUIDANCE_PROVIDER: local
       SPATIAL_PROVIDER: ${SPATIAL_PROVIDER:-local}
       GEOAI_API_URL: ${GEOAI_API_URL:-http://host.docker.internal:8002}
@@ -75,7 +103,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-disaster} -d ${POSTGRES_DB:-disaster_risk}"]
@@ -87,7 +115,7 @@ services:
     image: redis:7-alpine
     container_name: disaster-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     command: ["redis-server", "--appendonly", "yes"]
@@ -119,3 +147,4 @@ volumes:
   ollama_data:
   rag_chroma:
   hf_cache:
+  rag_uploads:
