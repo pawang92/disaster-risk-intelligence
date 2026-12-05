@@ -462,19 +462,14 @@ class DisasterRag:
             if available <= 0:
                 break
 
-            # Keep a bounded excerpt from this chunk. Do not break just
-            # because this individual chunk is longer than the remaining
-            # context budget; later chunks may contain useful evidence.
-            excerpt = text[:available].rstrip()
-            if not excerpt:
+            # Prefer complete chunks. If a chunk is too large for the
+            # remaining budget, skip it and try the next ranked candidate.
+            if len(header) + len(text) > available:
                 continue
 
-            part = f"{header}{excerpt}"
+            part = f"{header}{text}"
             parts.append(part)
             total += len(separator) + len(part)
-
-            if total >= max_chars:
-                break
 
         return "\n\n".join(parts)
 
