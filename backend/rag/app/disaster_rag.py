@@ -708,7 +708,7 @@ class DisasterRag:
             "unsupported_claims (array of strings), and reason (string)."
         )
         prompt = (
-            "ANSWER TO AUDIT:\n" + answer + "\n\nEVIDENCE JSON:\n"
+            "ANSWER TO AUDIT:\n" + answer + "\n\nEvidence JSON:\n"
             + json.dumps(evidence, ensure_ascii=False)
         )
         providers = {
