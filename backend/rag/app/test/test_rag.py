@@ -251,3 +251,88 @@ def test_langgraph_workflow_validates_citations():
     )
     # Preserve retrieved evidence for diagnostics even when generation is rejected.
     assert len(rejected["chunks"]) == 1
+
+
+def test_citation_returns_complete_excerpt():
+    from backend.rag.app.disaster_rag import RetrievedChunk
+
+    text = "Evidence sentence. " * 80
+    citation = RetrievedChunk(
+        text=text,
+        document_id="doc-1",
+        source_key="guide.pdf",
+        page=4,
+        score=0.9,
+        language="en",
+        chunk_id="chunk-4",
+    ).citation()
+    assert citation.excerpt == text
+    assert citation.document_id == "doc-1"
+    assert citation.chunk_id == "chunk-4"
+
+
+def test_grounding_verifier_accepts_supported_json(monkeypatch):
+    service = DisasterRag(make_settings())
+    async def fake_provider(system_prompt, prompt):
+        assert "Evidence JSON" in prompt
+        return '{"supported": true, "unsupported_claims": [], "reason": "Supported."}'
+    monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    result = asyncio.run(service.verify_answer_grounding(
+        "Flood warning [guide.pdf p.2]", [chunk]
+    ))
+    assert result["supported"] is True
+    assert result["unsupported_claims"] == []
+
+
+def test_grounding_verifier_reports_unsupported_claims(monkeypatch):
+    service = DisasterRag(make_settings())
+    async def fake_provider(system_prompt, prompt):
+        return json.dumps({
+            "supported": False,
+            "unsupported_claims": ["The relief amount is ₹50,000."],
+            "reason": "No amount appears in the evidence.",
+        })
+    import json
+    monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    result = asyncio.run(service.verify_answer_grounding(
+        "The relief amount is ₹50,000. [guide.pdf p.2]", [chunk]
+    ))
+    assert result["supported"] is False
+    assert "₹50,000" in result["unsupported_claims"][0]
+
+
+def test_grounding_verifier_rejects_malformed_json(monkeypatch):
+    service = DisasterRag(make_settings())
+    async def fake_provider(system_prompt, prompt):
+        return "This looks supported."
+    monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        asyncio.run(service.verify_answer_grounding("Answer [guide.pdf p.2]", [chunk]))
+
+
+def test_langgraph_abstains_when_grounding_fails():
+    from backend.rag.app.agents.rag_graph import build_rag_graph
+
+    class UnsupportedAnswer:
+        def retrieve(self, question, filters=None):
+            return [DisasterRag(make_settings())._to_chunks(FakeCollection().query())[0]]
+        async def answer(self, question, language, chunks):
+            return "The government pays ₹50,000 [guide.pdf p.2]."
+        async def verify_answer_grounding(self, answer, chunks):
+            return {
+                "supported": False,
+                "unsupported_claims": ["The government pays ₹50,000."],
+            }
+        validate_citations = staticmethod(DisasterRag.validate_citations)
+
+    result = asyncio.run(build_rag_graph(UnsupportedAnswer()).ainvoke({
+        "question": "What is the compensation?",
+        "language": "en",
+        "filters": {},
+    }))
+    assert result["abstained"] is True
+    assert result["citation_validation_status"] == "failed"
+    assert "₹50,000" in result["unsupported_claims"][0]
