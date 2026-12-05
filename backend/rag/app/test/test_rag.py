@@ -275,7 +275,7 @@ def test_grounding_verifier_accepts_supported_json(monkeypatch):
     service = DisasterRag(make_settings())
     async def fake_provider(system_prompt, prompt):
         assert "Evidence JSON" in prompt
-        return '{"supported": true, "unsupported_claims": [], "reason": "Supported."}'
+        return json.dumps({"supported": True, "claims": [{"claim": "Flood warning [guide.pdf p.2]", "supported": True, "supporting_chunk_ids": ["chunk-1"], "reason": "Directly supported."}], "reason": "Supported."})
     monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
     chunk = service._to_chunks(FakeCollection().query())[0]
     result = asyncio.run(service.verify_answer_grounding(
@@ -290,7 +290,7 @@ def test_grounding_verifier_reports_unsupported_claims(monkeypatch):
     async def fake_provider(system_prompt, prompt):
         return json.dumps({
             "supported": False,
-            "unsupported_claims": ["The relief amount is ₹50,000."],
+            "claims": [{"claim": "The relief amount is ₹50,000. [guide.pdf p.2]", "supported": False, "supporting_chunk_ids": [], "reason": "No amount appears in the evidence."}],
             "reason": "No amount appears in the evidence.",
         })
     import json
@@ -303,6 +303,37 @@ def test_grounding_verifier_reports_unsupported_claims(monkeypatch):
     assert "₹50,000" in result["unsupported_claims"][0]
 
 
+def test_grounding_verifier_rejects_supported_claim_with_wrong_chunk_id(monkeypatch):
+    service = DisasterRag(make_settings())
+    async def fake_provider(system_prompt, prompt):
+        import json
+        return json.dumps({"supported": True, "claims": [{"claim": "Flood warning [guide.pdf p.2]", "supported": True, "supporting_chunk_ids": ["invented-chunk"], "reason": "Incorrect evidence ID."}], "reason": "Incorrect mapping."})
+    monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    result = asyncio.run(service.verify_answer_grounding("Flood warning [guide.pdf p.2]", [chunk]))
+    assert result["supported"] is False
+    assert result["unsupported_claims"] == ["Flood warning [guide.pdf p.2]"]
+
+def test_grounding_verifier_rejects_claim_cited_to_wrong_page(monkeypatch):
+    service = DisasterRag(make_settings())
+    async def fake_provider(system_prompt, prompt):
+        import json
+        return json.dumps({"supported": True, "claims": [{"claim": "Flood warning [guide.pdf p.9]", "supported": True, "supporting_chunk_ids": ["chunk-1"], "reason": "Wrong page."}], "reason": "Incorrect mapping."})
+    monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    result = asyncio.run(service.verify_answer_grounding("Flood warning [guide.pdf p.9]", [chunk]))
+    assert result["supported"] is False
+
+def test_grounding_verifier_requires_evidence_for_each_claim(monkeypatch):
+    service = DisasterRag(make_settings())
+    async def fake_provider(system_prompt, prompt):
+        import json
+        return json.dumps({"supported": True, "claims": [{"claim": "Flood warning [guide.pdf p.2]", "supported": True, "supporting_chunk_ids": ["chunk-1"], "reason": "Supported."}, {"claim": "Committee approval is mandatory.", "supported": True, "supporting_chunk_ids": [], "reason": "No evidence."}], "reason": "Second claim lacks evidence."})
+    monkeypatch.setattr(service, "_answer_with_ollama", fake_provider)
+    chunk = service._to_chunks(FakeCollection().query())[0]
+    result = asyncio.run(service.verify_answer_grounding("Flood warning [guide.pdf p.2]. Committee approval is mandatory.", [chunk]))
+    assert result["supported"] is False
+    assert "Committee approval is mandatory." in result["unsupported_claims"]
 def test_grounding_verifier_rejects_malformed_json(monkeypatch):
     service = DisasterRag(make_settings())
     async def fake_provider(system_prompt, prompt):
@@ -325,6 +356,7 @@ def test_langgraph_abstains_when_grounding_fails():
             return {
                 "supported": False,
                 "unsupported_claims": ["The government pays ₹50,000."],
+                "claims": [{"claim": "The government pays ₹50,000. [guide.pdf p.2]", "supported": False, "supporting_chunk_ids": [], "reason": "Unsupported."}],
             }
         validate_citations = staticmethod(DisasterRag.validate_citations)
 
