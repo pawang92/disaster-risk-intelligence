@@ -31,10 +31,14 @@ def normalize_text(text: str) -> str:
 
 
 def language_of(text: str) -> str:
-    if not text or len(text.strip()) < 20:
+    # Do not reject short but meaningful text before language detection.
+    # This previously classified short Marathi/Hindi snippets as "unknown"
+    # solely because they contained fewer than 20 characters.
+    normalized = normalize_text(text)
+    if not normalized:
         return "unknown"
     try:
-        results = detect(text, model="lite", k=1)
+        results = detect(normalized, model="lite", k=1)
         if not results:
             return "unknown"
         language = results[0]["lang"]
