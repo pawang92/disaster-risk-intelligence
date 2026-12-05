@@ -21,6 +21,7 @@ class RagState(TypedDict, total=False):
     abstained: bool
     error: str
     unsupported_claims: list[str]
+    claim_validations: list[dict[str, Any]]
     citation_validation_status: str
 
 
@@ -105,11 +106,13 @@ def build_rag_graph(service: DisasterRag):
         verifier = getattr(service, "verify_answer_grounding", None)
         validation_status = "not_configured"
         unsupported_claims: list[str] = []
+        claim_validations: list[dict[str, Any]] = []
         if verifier is not None:
             try:
                 audit = await verifier(answer, chunks)
                 unsupported_claims = audit.get("unsupported_claims", [])
-                validation_status = "passed" if audit.get("supported") else "failed"
+                claim_validations = audit.get("claims", [])
+                validation_status = "passed" if audit.get("supported") and claim_validations and all(item.get("supported") for item in claim_validations) else "failed"
             except Exception:
                 GENERATIONS.labels(provider=provider, outcome="verification_error").inc()
                 return {
@@ -117,6 +120,7 @@ def build_rag_graph(service: DisasterRag):
                     "abstained": True,
                     "chunks": chunks,
                     "unsupported_claims": ["Grounding verification could not be completed."],
+                    "claim_validations": [],
                     "citation_validation_status": "verification_error",
                 }
 
@@ -127,6 +131,7 @@ def build_rag_graph(service: DisasterRag):
                     "abstained": True,
                     "chunks": chunks,
                     "unsupported_claims": unsupported_claims or ["One or more claims were not supported by retrieved evidence."],
+                    "claim_validations": claim_validations,
                     "citation_validation_status": "failed",
                 }
 
@@ -137,6 +142,7 @@ def build_rag_graph(service: DisasterRag):
             "abstained": False,
             "chunks": chunks,
             "unsupported_claims": unsupported_claims,
+            "claim_validations": claim_validations,
             "citation_validation_status": validation_status,
         }
         if not result["answer"]:
