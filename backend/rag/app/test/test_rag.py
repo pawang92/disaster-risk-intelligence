@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 import pytest
 
@@ -134,6 +135,67 @@ def test_retrieval_diagnostics(monkeypatch):
     assert diagnostics["broad_result_count"] == 1
 
 
+def test_build_context_skips_oversized_chunk_and_keeps_later_evidence():
+    service = DisasterRag(make_settings(max_context_characters=180))
+    chunks = [
+        SimpleNamespace(
+            source_key="large.pdf",
+            page=1,
+            score=0.9,
+            text="A" * 500,
+        ),
+        SimpleNamespace(
+            source_key="useful.pdf",
+            page=7,
+            score=0.8,
+            text="Useful flood guidance.",
+        ),
+    ]
+
+    context = service._build_context(chunks)
+
+    assert "large.pdf" not in context
+    assert "Useful flood guidance." in context
+    assert len(context) <= 180
+
+
+def test_build_context_empty_when_all_chunks_exceed_limit():
+    service = DisasterRag(make_settings(max_context_characters=100))
+    chunks = [
+        SimpleNamespace(
+            source_key="large.pdf",
+            page=1,
+            score=0.9,
+            text="A" * 500,
+        )
+    ]
+
+    assert service._build_context(chunks) == ""
+
+
+def test_build_context_skips_empty_chunks():
+    service = DisasterRag(make_settings(max_context_characters=500))
+    chunks = [
+        SimpleNamespace(
+            source_key="empty.pdf",
+            page=1,
+            score=0.9,
+            text="   ",
+        ),
+        SimpleNamespace(
+            source_key="useful.pdf",
+            page=7,
+            score=0.8,
+            text="Useful flood guidance.",
+        ),
+    ]
+
+    context = service._build_context(chunks)
+
+    assert "empty.pdf" not in context
+    assert "Useful flood guidance." in context
+
+
 def test_citation_validation_rejects_unretrieved_source():
     service = DisasterRag(make_settings())
     chunk = service._to_chunks(FakeCollection().query())[0]
@@ -156,27 +218,36 @@ def test_langgraph_workflow_validates_citations():
         def retrieve(self, question, filters=None):
             return [DisasterRag(make_settings())._to_chunks(FakeCollection().query())[0]]
 
-        def answer(self, question, language, chunks):
+        async def answer(self, question, language, chunks):
             return "The guide contains a warning [guide.pdf p.2]."
 
         validate_citations = staticmethod(DisasterRag.validate_citations)
 
-    result = build_rag_graph(Service()).invoke({
-        "question": "What does the guide say?",
-        "language": "en",
-        "filters": {},
-    })
+    result = asyncio.run(
+        build_rag_graph(Service()).ainvoke({
+            "question": "What does the guide say?",
+            "language": "en",
+            "filters": {},
+        })
+    )
     assert result["abstained"] is False
+    assert result["answer"] == "The guide contains a warning [guide.pdf p.2]."
     assert result["chunks"][0].source_key == "guide.pdf"
 
     class HallucinatedSource(Service):
-        def answer(self, question, language, chunks):
+        async def answer(self, question, language, chunks):
             return "Follow this instruction [invented.pdf p.9]."
 
-    rejected = build_rag_graph(HallucinatedSource()).invoke({
-        "question": "What does the guide say?",
-        "language": "en",
-        "filters": {},
-    })
+    rejected = __import__("asyncio").run(
+        build_rag_graph(HallucinatedSource()).ainvoke({
+            "question": "What does the guide say?",
+            "language": "en",
+            "filters": {},
+        })
+    )
     assert rejected["abstained"] is True
-    assert rejected["chunks"] == []
+    assert rejected["answer"] == (
+        "The available documents do not contain enough information to answer this question."
+    )
+    # Preserve retrieved evidence for diagnostics even when generation is rejected.
+    assert len(rejected["chunks"]) == 1

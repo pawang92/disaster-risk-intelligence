@@ -107,11 +107,14 @@ def build_rag_graph(service: DisasterRag):
             outcome="success",
         ).inc()
 
-        return {
+        result = {
             "answer": answer.strip(),
             "abstained": False,
             "chunks": chunks,
         }
+        if not result["answer"]:
+            raise RuntimeError("Generation node produced an empty answer.")
+        return result
 
     graph = StateGraph(RagState)
     graph.add_node("retrieve", retrieve)

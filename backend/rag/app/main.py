@@ -278,6 +278,21 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             owner=principal.subject,
         )
 
+        logger.info(
+            "RAG answer prepared",
+            extra={
+                "request_id": request.state.request_id,
+                "answer_length": len(answer or ""),
+                "citation_count": len(citations),
+                "abstained": abstained,
+                "retrieval_count": retrieval_count,
+            },
+        )
+        if not isinstance(answer, str) or not answer.strip():
+            raise RuntimeError(
+                "RAG workflow completed without a non-empty answer."
+            )
+
         return AskResponse(
             answer=answer,
             language=language,
@@ -303,12 +318,6 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
                 "reranker_enabled": settings.reranker_enabled,
             },
         )
-        print("\n========== FINAL API RESPONSE ==========")
-        print("Answer:", repr(answer))
-        print("Citations:", citations)
-        print("Abstained:", abstained)
-        print("Retrieval count:", retrieval_count)
-        print("========================================\n")
 
     except HTTPException:
         raise
