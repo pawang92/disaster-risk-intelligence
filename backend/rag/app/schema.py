@@ -22,6 +22,13 @@ class AskRequest(BaseModel):
     conversation_id: str | None = Field(default=None, max_length=100)
 
 
+class ClaimValidation(BaseModel):
+    claim: str
+    supported: bool
+    supporting_chunk_ids: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
 class AskResponse(BaseModel):
     answer: str
     language: str
@@ -36,6 +43,7 @@ class AskResponse(BaseModel):
     retrieval_count: int = 0
     retrieval_parameters: dict[str, Any] = Field(default_factory=dict)
     unsupported_claims: list[str] = Field(default_factory=list)
+    claim_validations: list[ClaimValidation] = Field(default_factory=list)
     citation_validation_status: Literal["passed", "failed", "verification_error", "not_configured"] = "not_configured"
 
 
