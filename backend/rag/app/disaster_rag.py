@@ -440,18 +440,41 @@ class DisasterRag:
         )
 
     def _build_context(self, chunks: list[RetrievedChunk]) -> str:
+        """Build a bounded context without letting one oversized chunk hide later evidence."""
+        max_chars = self.settings.max_context_characters
+        if max_chars <= 0:
+            raise ValueError("MAX_CONTEXT_CHARACTERS must be greater than zero.")
+
         parts: list[str] = []
         total = 0
 
         for chunk in chunks:
-            part = (
+            text = (chunk.text or "").strip()
+            if not text:
+                continue
+
+            header = (
                 f"[Document: {chunk.source_key}; page {chunk.page}; "
-                f"score {chunk.score:.3f}]\n{chunk.text}"
+                f"score {chunk.score:.3f}]\n"
             )
-            if total + len(part) > self.settings.max_context_characters:
+            separator = "\n\n" if parts else ""
+            available = max_chars - total - len(separator) - len(header)
+            if available <= 0:
                 break
+
+            # Keep a bounded excerpt from this chunk. Do not break just
+            # because this individual chunk is longer than the remaining
+            # context budget; later chunks may contain useful evidence.
+            excerpt = text[:available].rstrip()
+            if not excerpt:
+                continue
+
+            part = f"{header}{excerpt}"
             parts.append(part)
-            total += len(part)
+            total += len(separator) + len(part)
+
+            if total >= max_chars:
+                break
 
         return "\n\n".join(parts)
 
@@ -629,6 +652,11 @@ class DisasterRag:
             )
 
         context = self._build_context(chunks)
+        if not context.strip():
+            raise RuntimeError(
+                "Retrieved chunks produced an empty context; refusing to call the answer provider."
+            )
+
         system_prompt = self._build_system_prompt(language)
         prompt = (
             f"Question:\n{question}\n\n"
