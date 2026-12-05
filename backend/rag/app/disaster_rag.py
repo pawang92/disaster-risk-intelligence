@@ -35,7 +35,7 @@ class RetrievedChunk:
             document_id=self.document_id,
             source_key=self.source_key,
             page=self.page,
-            excerpt=self.text[:500],
+            excerpt=self.text,
             score=round(self.score, 4),
             chunk_id=self.chunk_id or None,
         )
@@ -674,6 +674,70 @@ class DisasterRag:
 
         # Never route private document excerpts to another provider silently.
         return await providers[provider](system_prompt, prompt)
+
+    async def verify_answer_grounding(
+        self,
+        answer: str,
+        chunks: list[RetrievedChunk],
+    ) -> dict[str, Any]:
+        """Ask the configured answer provider to check factual claims against retrieved evidence.
+
+        This is a second-pass model check, not a formal proof. Provider or parsing
+        failures are surfaced to the graph so production can fail closed.
+        """
+        if not answer.strip() or not chunks:
+            return {"supported": False, "unsupported_claims": ["No answer or evidence supplied."]}
+
+        evidence = [
+            {
+                "document_id": chunk.document_id,
+                "source_key": chunk.source_key,
+                "page": chunk.page,
+                "chunk_id": chunk.chunk_id,
+                "excerpt": chunk.text,
+            }
+            for chunk in chunks
+        ]
+        system_prompt = (
+            "You are a strict evidence-grounding auditor. Check every factual claim "
+            "in the answer only against the supplied excerpts. A citation existing "
+            "is not proof that the claim is supported. Treat numbers, dates, amounts, "
+            "eligibility rules, locations, warnings, and recommendations as factual "
+            "claims. If any claim is not directly supported, list it. Do not use "
+            "outside knowledge. Return ONLY valid JSON with keys supported (boolean), "
+            "unsupported_claims (array of strings), and reason (string)."
+        )
+        prompt = (
+            "ANSWER TO AUDIT:\n" + answer + "\n\nEVIDENCE JSON:\n"
+            + json.dumps(evidence, ensure_ascii=False)
+        )
+        providers = {
+            "grok": self._answer_with_grok,
+            "gemini": self._answer_with_gemini,
+            "ollama": self._answer_with_ollama,
+            "bedrock": self._answer_with_bedrock,
+        }
+        provider = self.settings.answer_provider.strip().lower()
+        if provider not in providers:
+            raise RuntimeError(f"Unsupported grounding-verification provider: {provider}")
+        raw = await providers[provider](system_prompt, prompt)
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", cleaned, flags=re.IGNORECASE)
+        try:
+            result = json.loads(cleaned)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Grounding verifier returned invalid JSON.") from exc
+        if not isinstance(result, dict) or not isinstance(result.get("supported"), bool):
+            raise RuntimeError("Grounding verifier response is missing a boolean 'supported' field.")
+        claims = result.get("unsupported_claims", [])
+        if not isinstance(claims, list) or any(not isinstance(item, str) for item in claims):
+            raise RuntimeError("Grounding verifier returned invalid unsupported_claims.")
+        return {
+            "supported": result["supported"] and not claims,
+            "unsupported_claims": claims,
+            "reason": str(result.get("reason", "")),
+        }
 
     @staticmethod
     def validate_citations( answer: str, chunks: list[RetrievedChunk]) -> bool:
