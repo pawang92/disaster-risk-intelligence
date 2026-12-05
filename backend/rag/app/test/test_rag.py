@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 import pytest
 
@@ -208,7 +209,7 @@ def test_langgraph_workflow_validates_citations():
 
         validate_citations = staticmethod(DisasterRag.validate_citations)
 
-    result = __import__("asyncio").run(
+    result = asyncio.run(
         build_rag_graph(Service()).ainvoke({
             "question": "What does the guide say?",
             "language": "en",
