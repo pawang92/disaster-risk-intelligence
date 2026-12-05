@@ -35,6 +35,8 @@ class AskResponse(BaseModel):
     answer_model: str | None = None
     retrieval_count: int = 0
     retrieval_parameters: dict[str, Any] = Field(default_factory=dict)
+    unsupported_claims: list[str] = Field(default_factory=list)
+    citation_validation_status: Literal["passed", "failed", "verification_error", "not_configured"] = "not_configured"
 
 
 class HealthResponse(BaseModel):
