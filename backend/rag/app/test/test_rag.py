@@ -159,6 +159,20 @@ def test_build_context_skips_oversized_chunk_and_keeps_later_evidence():
     assert len(context) <= 180
 
 
+def test_build_context_empty_when_all_chunks_exceed_limit():
+    service = DisasterRag(make_settings(max_context_characters=100))
+    chunks = [
+        SimpleNamespace(
+            source_key="large.pdf",
+            page=1,
+            score=0.9,
+            text="A" * 500,
+        )
+    ]
+
+    assert service._build_context(chunks) == ""
+
+
 def test_build_context_skips_empty_chunks():
     service = DisasterRag(make_settings(max_context_characters=500))
     chunks = [
