@@ -217,7 +217,7 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             else payload.language
         )
         settings = get_settings()
-        key = cache_key(subject=principal.subject, question=payload.question, language=language, filters=filters)
+        key = f"{cache_key(subject=principal.subject, question=payload.question, language=language, filters=filters)}:claim-audit-v2"
         cached = None
         redis_cache = None
         if settings.cache_enabled:
