@@ -726,7 +726,7 @@ class DisasterRag:
                 raise RuntimeError("Grounding verifier returned invalid supporting_chunk_ids.")
             cited_pairs = {(source.strip(), int(page)) for source, page in re.findall(r"(?:\[|【)\s*(.+?)\s+p\.(\d+)\s*(?:\]|】)", claim_text)}
             valid_ids = [cid for cid in ids if cid in chunks_by_id and (not cited_pairs or (chunks_by_id[cid].source_key, chunks_by_id[cid].page) in cited_pairs)]
-            is_supported = item.get("supported") is True and bool(valid_ids) and len(valid_ids) == len(ids)
+            is_supported = item.get("supported") is True and bool(cited_pairs) and bool(valid_ids) and len(valid_ids) == len(ids)
             if not is_supported:
                 unsupported_claims.append(claim_text)
             audited_claims.append({"claim": claim_text, "supported": is_supported, "supporting_chunk_ids": valid_ids, "reason": str(item.get("reason", ""))})
