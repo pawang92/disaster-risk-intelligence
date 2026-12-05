@@ -134,7 +134,7 @@ def test_retrieval_diagnostics(monkeypatch):
     assert diagnostics["broad_result_count"] == 1
 
 
-def test_build_context_keeps_later_chunks_when_first_exceeds_budget():
+def test_build_context_skips_oversized_chunk_and_keeps_later_evidence():
     service = DisasterRag(make_settings(max_context_characters=180))
     chunks = [
         SimpleNamespace(
@@ -153,12 +153,9 @@ def test_build_context_keeps_later_chunks_when_first_exceeds_budget():
 
     context = service._build_context(chunks)
 
-    assert context
-    assert "large.pdf" in context
+    assert "large.pdf" not in context
+    assert "Useful flood guidance." in context
     assert len(context) <= 180
-    # The first chunk consumes the available budget; if it is clipped,
-    # subsequent chunks should not be silently omitted when there is room.
-    assert len(context) == 180
 
 
 def test_build_context_skips_empty_chunks():
