@@ -52,23 +52,66 @@ def build_rag_graph(service: DisasterRag):
         RETRIEVALS.labels(outcome="hit" if chunks else "miss").inc()
         return {"chunks": chunks, "abstained": not bool(chunks)}
 
+
     async def generate(state: RagState) -> dict[str, Any]:
         chunks = state.get("chunks", [])
+
         if not chunks:
-            return {"answer": ABSTENTION, "abstained": True}
-        provider = getattr(getattr(service, "settings", None), "answer_provider", "unknown")
+            return {
+                "answer": ABSTENTION,
+                "abstained": True,
+                "chunks": [],
+            }
+
+        provider = getattr(
+            getattr(service, "settings", None),
+            "answer_provider",
+            "unknown",
+        )
+
         try:
             answer = await service.answer(
-                state["question"], state.get("language", "en"), chunks
+                state["question"],
+                state.get("language", "en"),
+                chunks,
             )
+
+            print("Generated answer:", repr(answer))
+
+            if not isinstance(answer, str) or not answer.strip():
+                raise RuntimeError(
+                    "LLM returned an empty or invalid answer."
+                )
+
         except Exception:
-            GENERATIONS.labels(provider=provider, outcome="error").inc()
+            GENERATIONS.labels(
+                provider=provider,
+                outcome="error",
+            ).inc()
             raise
+
         if not service.validate_citations(answer, chunks):
-            GENERATIONS.labels(provider=provider, outcome="citation_rejected").inc()
-            return {"answer": ABSTENTION, "abstained": True, "chunks": []}
-        GENERATIONS.labels(provider=provider, outcome="success").inc()
-        return {"answer": answer, "abstained": False}
+            GENERATIONS.labels(
+                provider=provider,
+                outcome="citation_rejected",
+            ).inc()
+
+            return {
+                "answer": ABSTENTION,
+                "abstained": True,
+                "chunks": chunks,
+            }
+
+        GENERATIONS.labels(
+            provider=provider,
+            outcome="success",
+        ).inc()
+
+        return {
+            "answer": answer.strip(),
+            "abstained": False,
+            "chunks": chunks,
+        }
 
     graph = StateGraph(RagState)
     graph.add_node("retrieve", retrieve)
@@ -78,10 +121,24 @@ def build_rag_graph(service: DisasterRag):
     graph.add_edge("generate_and_validate", END)
     return graph.compile()
 
-
 def cited_pages(answer: str) -> set[tuple[str, int]]:
-    """Extract references only for API presentation after graph validation."""
-    return {
-        (source.strip(), int(page))
-        for source, page in re.findall(r"\[([^\]]+)\s+p\.(\d+)\]", answer)
-    }
+    """Extract document citations in supported formats."""
+    pattern = (
+        r"(?:\[|【)"
+        r"\s*"
+        r"(.+?)"
+        r"\s+p\.(\d+)"
+        r"\s*(?:\]|】)"
+    )
+    citations = set()
+    for source, page in re.findall(pattern, answer):
+        source = source.strip()
+        # Remove optional descriptive prefix.
+        source = re.sub(
+            r"^Document:\s*",
+            "",
+            source,
+            flags=re.IGNORECASE,
+        )
+        citations.add((source, int(page)))
+    return citations

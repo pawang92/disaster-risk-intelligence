@@ -5,7 +5,6 @@ import re
 
 def rewrite_query(question: str) -> str:
     """Normalize punctuation/spacing while preserving all user-supplied terms.
-
     This deliberately avoids generative query expansion: names, places, dates,
     and hazard terms should not be silently invented by an LLM.
     """

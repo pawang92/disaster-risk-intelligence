@@ -199,7 +199,7 @@ def retrieval_test(payload: RetrievalTestRequest, _principal: Principal = Depend
 
 
 @app.post("/v1/ask", response_model=AskResponse)
-def ask(payload: AskRequest, request: Request, principal: Principal = Depends(require_role("reader"))) -> AskResponse:
+async def ask(payload: AskRequest, request: Request, principal: Principal = Depends(require_role("reader"))) -> AskResponse:
     filters = {
         key: value
         for key, value in {
@@ -230,16 +230,25 @@ def ask(payload: AskRequest, request: Request, principal: Principal = Depends(re
                 cached = None
 
         if cached:
+            print("========== CACHE HIT ==========")
+            print("Cached answer:", repr(cached.get("answer")))
+            print("Cached citations:", cached.get("citations"))
+            print("===============================")
             answer = cached["answer"]
             citations = cached["citations"]
             abstained = bool(cached["abstained"])
             retrieval_count = int(cached["retrieval_count"])
         else:
-            state = rag_graph().invoke({
+            state = await rag_graph().ainvoke({
                 "question": payload.question,
                 "language": language,
                 "filters": filters,
             })
+            print("\n========== LANGGRAPH RESPONSE ==========")
+            print("Answer:", repr(state.get("answer")))
+            print("Abstained:", state.get("abstained"))
+            print("Chunks:", len(state.get("chunks", [])))
+            print("========================================\n")
             answer = state.get("answer", "")
             chunks = state.get("chunks", [])
             cited = cited_pages(answer)
@@ -294,13 +303,19 @@ def ask(payload: AskRequest, request: Request, principal: Principal = Depends(re
                 "reranker_enabled": settings.reranker_enabled,
             },
         )
+        print("\n========== FINAL API RESPONSE ==========")
+        print("Answer:", repr(answer))
+        print("Citations:", citations)
+        print("Abstained:", abstained)
+        print("Retrieval count:", retrieval_count)
+        print("========================================\n")
 
     except HTTPException:
         raise
     except PermissionError as exc:
         raise HTTPException(status_code=404, detail="Conversation not found") from exc
     except Exception as exc:
-        logger.error("RAG request failed", extra={"request_id": getattr(request.state, "request_id", None), "error_type": type(exc).__name__})
+        logger.exception("RAG request failed", extra={"request_id": getattr(request.state, "request_id", None), "error_type": type(exc).__name__})
         settings = get_settings()
         detail = f"RAG service is temporarily unavailable ({type(exc).__name__})" if settings.debug else "RAG service is temporarily unavailable"
         raise HTTPException(

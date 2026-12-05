@@ -1,6 +1,6 @@
 """PDF ingestion CLI and S3-event handler.
 
-Text PDFs are extracted with pypdf. For scanned English/Marathi PDFs,
+Text PDFs are extracted with pypdf. For scanned English/Marathi/Hindi PDFs,
 optional OCR can be enabled with --ocr.
 """
 
@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus
-
+from fast_langdetect import detect
 import boto3
 from pypdf import PdfReader
 
@@ -21,7 +21,9 @@ from .config import get_settings
 
 
 def normalize_text(text: str) -> str:
+
     """Normalize whitespace while preserving sentence boundaries."""
+
     text = text.replace("\x00", " ")
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
@@ -29,15 +31,25 @@ def normalize_text(text: str) -> str:
 
 
 def language_of(text: str) -> str:
-    return "mr" if re.search(r"[\u0900-\u097F]", text) else "en"
+    if not text or len(text.strip()) < 20:
+        return "unknown"
+    try:
+        results = detect(text, model="lite", k=1)
+        if not results:
+            return "unknown"
+        language = results[0]["lang"]
+        if language in ("en", "mr", "hi"):
+            return language
+        return "other"
+    except Exception as exc:
+        print(f"Language detection failed: {exc}")
+        return "unknown"
 
 
-def chunk_text(
-    text: str,
-    max_chars: int = 1400,
-    overlap_chars: int = 180,
-) -> list[str]:
+def chunk_text( text: str, max_chars: int = 1400, overlap_chars: int = 180) -> list[str]:
+
     """Create bounded chunks using paragraph/sentence boundaries."""
+
     if max_chars <= overlap_chars:
         raise ValueError("max_chars must be greater than overlap_chars.")
 
@@ -55,11 +67,7 @@ def chunk_text(
             chunks.append(value)
 
     for paragraph in paragraphs:
-        sentences = re.split(
-            r"(?<=[.!?।])\s+",
-            paragraph.strip(),
-        )
-
+        sentences = re.split( r"(?<=[.!?।])\s+",paragraph.strip())
         for sentence in sentences:
             sentence = sentence.strip()
             if not sentence:
@@ -93,7 +101,9 @@ def chunk_text(
 
 
 def extract_pages(pdf_bytes: bytes, ocr: bool = False) -> list[str]:
+
     """Extract page text and OCR the document when pages have little/no text."""
+    
     pages = [
         normalize_text(page.extract_text() or "")
         for page in PdfReader(io.BytesIO(pdf_bytes)).pages
@@ -132,7 +142,7 @@ def extract_pages(pdf_bytes: bytes, ocr: bool = False) -> list[str]:
         ocr_text = normalize_text(
             pytesseract.image_to_string(
                 images[index],
-                lang="eng+mar",
+                lang="eng+mar+hin",
             )
         )
 
@@ -147,14 +157,7 @@ def ensure_index(rag: DisasterRag) -> None:
     _ = rag.chroma_collection
 
 
-def index_pdf(
-    pdf_bytes: bytes,
-    source_key: str,
-    metadata: dict[str, str],
-    ocr: bool = False,
-    dry_run: bool = False,
-    document_id_override: str | None = None,
-) -> int:
+def index_pdf( pdf_bytes: bytes, source_key: str, metadata: dict[str, str], ocr: bool = False, dry_run: bool = False, document_id_override: str | None = None) -> int:
     rag = DisasterRag(get_settings())
     document_id = document_id_override or hashlib.sha256(pdf_bytes).hexdigest()
     if len(PdfReader(io.BytesIO(pdf_bytes)).pages) > get_settings().max_pdf_pages:
@@ -207,13 +210,9 @@ def read_source(source: str) -> tuple[bytes, str]:
     return path.read_bytes(), path.name
 
 
-def lambda_handler(
-    event: dict[str, Any],
-    _context: Any,
-) -> dict[str, int]:
+def lambda_handler( event: dict[str, Any], _context: Any ) -> dict[str, int]:
     """S3 ObjectCreated handler."""
     indexed = 0
-
     for record in event.get("Records", []):
         bucket = record["s3"]["bucket"]["name"]
         key = unquote_plus(record["s3"]["object"]["key"])
@@ -222,11 +221,7 @@ def lambda_handler(
             f"s3://{bucket}/{key}"
         )
 
-        tags = boto3.client("s3").get_object_tagging(
-            Bucket=bucket,
-            Key=key,
-        )["TagSet"]
-
+        tags = boto3.client("s3").get_object_tagging( Bucket=bucket, Key=key)["TagSet"]
         metadata = {
             item["Key"]: item["Value"]
             for item in tags
@@ -241,10 +236,9 @@ def lambda_handler(
 
     return {"indexed_chunks": indexed}
 
-
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Index an English or Marathi disaster PDF"
+        description="Index an English or Marathi and Hindi disaster PDF"
     )
     parser.add_argument(
         "source",
@@ -290,7 +284,6 @@ def main() -> None:
             }
         )
     )
-
 
 if __name__ == "__main__":
     main()

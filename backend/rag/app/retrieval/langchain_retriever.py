@@ -12,7 +12,6 @@ from ..disaster_rag import DisasterRag
 
 class DisasterRetriever(BaseRetriever):
     model_config = ConfigDict(arbitrary_types_allowed=True)
-
     service: Any
     filters: dict[str, str] = Field(default_factory=dict)
 

@@ -20,3 +20,4 @@ psycopg[binary]>=3.2,<4
 redis>=5,<7
 rq>=2,<3
 prometheus-client>=0.21,<1
+fast-langdetect>=1.2.0
