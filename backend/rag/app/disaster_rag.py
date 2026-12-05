@@ -696,7 +696,7 @@ class DisasterRag:
             "Return ONLY JSON: {\"supported\": boolean, \"claims\": [{\"claim\": string, \"supported\": boolean, \"supporting_chunk_ids\": [string], \"reason\": string}], \"reason\": string}. "
             "The top-level supported value is true only if every factual claim is supported and has at least one exact supporting chunk ID. Include every factual claim."
         )
-        prompt = "ANSWER TO AUDIT:\\n" + answer + "\\n\\nEvidence JSON:\\n" + json.dumps(evidence, ensure_ascii=False)
+        prompt = "ANSWER TO AUDIT:\n" + answer + "\n\nEvidence JSON:\n" + json.dumps(evidence, ensure_ascii=False)
         providers = {"grok": self._answer_with_grok, "gemini": self._answer_with_gemini, "ollama": self._answer_with_ollama, "bedrock": self._answer_with_bedrock}
         provider = self.settings.answer_provider.strip().lower()
         if provider not in providers:
