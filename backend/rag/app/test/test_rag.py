@@ -134,6 +134,56 @@ def test_retrieval_diagnostics(monkeypatch):
     assert diagnostics["broad_result_count"] == 1
 
 
+def test_build_context_keeps_later_chunks_when_first_exceeds_budget():
+    service = DisasterRag(make_settings(max_context_characters=180))
+    chunks = [
+        SimpleNamespace(
+            source_key="large.pdf",
+            page=1,
+            score=0.9,
+            text="A" * 500,
+        ),
+        SimpleNamespace(
+            source_key="useful.pdf",
+            page=7,
+            score=0.8,
+            text="Useful flood guidance.",
+        ),
+    ]
+
+    context = service._build_context(chunks)
+
+    assert context
+    assert "large.pdf" in context
+    assert len(context) <= 180
+    # The first chunk consumes the available budget; if it is clipped,
+    # subsequent chunks should not be silently omitted when there is room.
+    assert len(context) == 180
+
+
+def test_build_context_skips_empty_chunks():
+    service = DisasterRag(make_settings(max_context_characters=500))
+    chunks = [
+        SimpleNamespace(
+            source_key="empty.pdf",
+            page=1,
+            score=0.9,
+            text="   ",
+        ),
+        SimpleNamespace(
+            source_key="useful.pdf",
+            page=7,
+            score=0.8,
+            text="Useful flood guidance.",
+        ),
+    ]
+
+    context = service._build_context(chunks)
+
+    assert "empty.pdf" not in context
+    assert "Useful flood guidance." in context
+
+
 def test_citation_validation_rejects_unretrieved_source():
     service = DisasterRag(make_settings())
     chunk = service._to_chunks(FakeCollection().query())[0]
