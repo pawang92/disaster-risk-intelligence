@@ -20,6 +20,8 @@ class RagState(TypedDict, total=False):
     answer: str
     abstained: bool
     error: str
+    unsupported_claims: list[str]
+    citation_validation_status: str
 
 
 ABSTENTION = "The available documents do not contain enough information to answer this question."
@@ -91,26 +93,51 @@ def build_rag_graph(service: DisasterRag):
             raise
 
         if not service.validate_citations(answer, chunks):
-            GENERATIONS.labels(
-                provider=provider,
-                outcome="citation_rejected",
-            ).inc()
-
+            GENERATIONS.labels(provider=provider, outcome="citation_rejected").inc()
             return {
                 "answer": ABSTENTION,
                 "abstained": True,
                 "chunks": chunks,
+                "unsupported_claims": ["Answer contains missing or un-retrieved citations."],
+                "citation_validation_status": "failed",
             }
 
-        GENERATIONS.labels(
-            provider=provider,
-            outcome="success",
-        ).inc()
+        verifier = getattr(service, "verify_answer_grounding", None)
+        validation_status = "not_configured"
+        unsupported_claims: list[str] = []
+        if verifier is not None:
+            try:
+                audit = await verifier(answer, chunks)
+                unsupported_claims = audit.get("unsupported_claims", [])
+                validation_status = "passed" if audit.get("supported") else "failed"
+            except Exception:
+                GENERATIONS.labels(provider=provider, outcome="verification_error").inc()
+                return {
+                    "answer": ABSTENTION,
+                    "abstained": True,
+                    "chunks": chunks,
+                    "unsupported_claims": ["Grounding verification could not be completed."],
+                    "citation_validation_status": "verification_error",
+                }
+
+            if validation_status != "passed":
+                GENERATIONS.labels(provider=provider, outcome="grounding_rejected").inc()
+                return {
+                    "answer": ABSTENTION,
+                    "abstained": True,
+                    "chunks": chunks,
+                    "unsupported_claims": unsupported_claims or ["One or more claims were not supported by retrieved evidence."],
+                    "citation_validation_status": "failed",
+                }
+
+        GENERATIONS.labels(provider=provider, outcome="success").inc()
 
         result = {
             "answer": answer.strip(),
             "abstained": False,
             "chunks": chunks,
+            "unsupported_claims": unsupported_claims,
+            "citation_validation_status": validation_status,
         }
         if not result["answer"]:
             raise RuntimeError("Generation node produced an empty answer.")
