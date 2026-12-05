@@ -238,6 +238,8 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             citations = cached["citations"]
             abstained = bool(cached["abstained"])
             retrieval_count = int(cached["retrieval_count"])
+            unsupported_claims = cached.get("unsupported_claims", [])
+            citation_validation_status = cached.get("citation_validation_status", "not_configured")
         else:
             state = await rag_graph().ainvoke({
                 "question": payload.question,
@@ -259,6 +261,8 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             ]
             abstained = bool(state.get("abstained", False))
             retrieval_count = len(chunks)
+            unsupported_claims = state.get("unsupported_claims", [])
+            citation_validation_status = state.get("citation_validation_status", "not_configured")
             if settings.cache_enabled and redis_cache is not None:
                 try:
                     redis_cache.setex(key, settings.response_cache_ttl_seconds, json.dumps({
@@ -266,6 +270,8 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
                         "citations": citations,
                         "abstained": abstained,
                         "retrieval_count": retrieval_count,
+                        "unsupported_claims": unsupported_claims,
+                        "citation_validation_status": citation_validation_status,
                     }))
                 except Exception:
                     logger.warning("RAG response cache write failed")
@@ -310,6 +316,8 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
                 else settings.bedrock_chat_model_id
             ),
             retrieval_count=retrieval_count,
+            unsupported_claims=unsupported_claims,
+            citation_validation_status=citation_validation_status,
             retrieval_parameters={
                 "k": settings.retrieval_k,
                 "minimum_similarity": settings.min_retrieval_score,
