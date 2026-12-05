@@ -239,6 +239,7 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             abstained = bool(cached["abstained"])
             retrieval_count = int(cached["retrieval_count"])
             unsupported_claims = cached.get("unsupported_claims", [])
+            claim_validations = cached.get("claim_validations", [])
             citation_validation_status = cached.get("citation_validation_status", "not_configured")
         else:
             state = await rag_graph().ainvoke({
@@ -262,6 +263,7 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             abstained = bool(state.get("abstained", False))
             retrieval_count = len(chunks)
             unsupported_claims = state.get("unsupported_claims", [])
+            claim_validations = state.get("claim_validations", [])
             citation_validation_status = state.get("citation_validation_status", "not_configured")
             if settings.cache_enabled and redis_cache is not None:
                 try:
@@ -271,6 +273,7 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
                         "abstained": abstained,
                         "retrieval_count": retrieval_count,
                         "unsupported_claims": unsupported_claims,
+                        "claim_validations": claim_validations,
                         "citation_validation_status": citation_validation_status,
                     }))
                 except Exception:
@@ -317,6 +320,7 @@ async def ask(payload: AskRequest, request: Request, principal: Principal = Depe
             ),
             retrieval_count=retrieval_count,
             unsupported_claims=unsupported_claims,
+            claim_validations=claim_validations,
             citation_validation_status=citation_validation_status,
             retrieval_parameters={
                 "k": settings.retrieval_k,
